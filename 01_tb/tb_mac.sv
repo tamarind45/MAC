@@ -28,6 +28,7 @@ module tb_mac;
   longint signed sum_m;
   logic          ovf_now_m;
   logic          in_rst;
+  logic          rel_next;   // nhả reset ngay cùng lúc lái cặp đầu tiên
 
   integer cycle, errors, n_valid, n_ovf_res, n_clr, n_cycles, seed;
 
@@ -110,6 +111,11 @@ module tb_mac;
       op_adat_i = a;
       op_bdat_i = b;
       ev1 = vld;
+      if (rel_next) begin
+        rst_ni   = 1'b1;
+        in_rst   = 1'b0;
+        rel_next = 1'b0;
+      end
       if (vld) begin
         model_update();
         n_valid = n_valid + 1;
@@ -135,16 +141,15 @@ module tb_mac;
     acc_m = 0; ovf_m = 0; held_dat = 0; held_ovf = 0;
     ev1 = 0; ev2 = 0; ed1 = 0; ed2 = 0; eo1 = 0; eo2 = 0;
     op_vld_i = 0; op_clr_i = 0; op_adat_i = 0; op_bdat_i = 0;
-    rst_ni = 0; in_rst = 1;
+    rst_ni = 0; in_rst = 1; rel_next = 0;
 
     // ---- Reset ban đầu
     repeat (3) step(0, 0, 0, 0);
-    @(negedge clk_i); rst_ni = 1;
-    repeat (4) step(0, 0, 0, 0);          // chờ bộ đồng bộ nhả reset
-    in_rst = 0;
+    // Nhả reset (đồng bộ clk) và gửi luôn cặp hợp lệ đầu tiên ở chính chu kỳ đó: MAC không được làm mất
+    rel_next = 1;
+    step(1, 1, 16'd3, 16'd4);             // Y = 12
 
     // ---- 1. Trường hợp có hướng: clr, tích lũy, hold khi invalid, tràn dương/âm
-    step(1, 1, 16'd3,   16'd4);           // Y = 12
     step(1, 0, 16'd5,   16'd6);           // Y = 42
     step(0, 0, 16'd9,   16'd9);           // invalid: bị bỏ qua
     step(0, 1, 16'd7,   16'd7);
@@ -173,9 +178,8 @@ module tb_mac;
         acc_m = 0; ovf_m = 0; held_dat = 0; held_ovf = 0;
         ev1 = 0; ev2 = 0; eo1 = 0; eo2 = 0; ed1 = 0; ed2 = 0;
         repeat (2) step(0, 0, 0, 0);
-        @(negedge clk_i); rst_ni = 1;
-        repeat (4) step(0, 0, 0, 0);
-        in_rst = 0;
+        rel_next = 1;
+        step(1, 1, rnd16(0), rnd16(0));   // gửi ngay khi nhả reset
       end
     end
     repeat (4) step(0, 0, 0, 0);

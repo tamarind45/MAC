@@ -7,11 +7,10 @@ stage, a 32-bit adder and a 32-bit accumulator, following the MAC spec.
 |---|---|
 | `mac.sv` | Top module with all spec ports |
 | `adder_32b.sv` | 32-bit ripple adder (full adders) with signed-overflow flag |
-| `reset_sync.sv` | Async-assert, sync-release reset (2 x `d_ffnbits`) |
 | `d_ffnbits.sv` | N-bit D flip-flop, enable, async active-low reset |
 | `tb_mac.sv` | Self-checking testbench with a reference model |
 
-All registers use `d_ffnbits`, reset by `rst_ni` through `reset_sync`.
+All registers use `d_ffnbits`, reset directly by `rst_ni` (async, active low; its release is assumed synchronous to `clk_i` by the environment, as the spec describes the port).
 
 Needs from the multiplier project: `multiplier16b` and `fulladder` (+ the cells it uses).
 
@@ -21,4 +20,4 @@ Needs from the multiplier project: `multiplier16b` and `fulladder` (+ the cells 
 - `mac_ovf_o` is sticky: set on the first overflowing addition, reloaded on a clr pair.
 - On overflow `Y` wraps modulo 2^32 (spec does not say otherwise).
 
-Simulation: `vcs -sverilog -full64 <multiplier16b files> 00_src/*.sv 01_tb/tb_mac.sv`
+Simulation: VCS
