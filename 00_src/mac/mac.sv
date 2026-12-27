@@ -47,7 +47,7 @@ module mac (
   d_ffnbits #(.WIDTH( 1)) u_dff_clr (.i_d(op_clr_i),  .i_clk(clk_i), .i_rstn(rst_ni), .i_en(op_vld_i), .o_q(clr_q));
 
   multiplier16b u_multiplier (.i_a(a_q), .i_b(b_q), .o_product(mul_result));
-  adder_32b     u_adder      (.i_a(mul_result), .i_b(acc_in), .o_sum(acc_result), .o_cout(add_cout), .o_ovf(ovf_now));
+  brentkung_32b u_adder      (.i_a(mul_result), .i_b(acc_in), .o_sum(acc_result), .o_cout(add_cout), .o_ovf(ovf_now));
 
   // Đường valid: op_vld_i trễ L = 2 chu kỳ
   d_ffnbits #(.WIDTH( 1)) u_dff_vld1 (.i_d(op_vld_i), .i_clk(clk_i), .i_rstn(rst_ni), .i_en(1'b1), .o_q(vld_q1));

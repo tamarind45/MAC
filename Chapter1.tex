@@ -1,0 +1,617 @@
+\chapter{Thiết kế RTL}
+\label{chap:rtl}
+
+Chương này trình bày thiết kế mức RTL (Register Transfer Level) của bộ MAC (Multiply--Accumulate). Mục~\ref{sec:multiplier} mô tả bộ nhân $16\times16$ bit có dấu; mỗi khối của bộ nhân được trình bày theo hai phần: cơ sở lý thuyết, sau đó là thiết kế cụ thể được áp dụng. Mục~\ref{sec:datapath} mô tả datapath tổng quát của toàn bộ MAC, trong đó bộ nhân là một khối con.
+
+Toàn bộ thiết kế được viết theo hướng cấu trúc: các khối được ghép lại từ những phần tử cơ bản (bộ cộng đầy đủ, bộ cộng nửa, các ô tiền tố và thanh ghi), không dùng phép toán nhân hay cộng ở mức ngôn ngữ mô tả. Cách làm này cho phép kiểm soát chính xác cấu trúc, số lượng phần tử và độ sâu logic của mạch.
+
+%==============================================================================
+\section{Mạch nhân 16 bit có dấu}
+\label{sec:multiplier}
+
+\subsection{Tổng quan và sơ đồ khối}
+\label{subsec:mul-overview}
+
+\subsubsection{Giao diện}
+
+Bộ nhân nhận hai toán hạng: $A$ (số bị nhân) và $B$ (số nhân), đều là số nguyên 16 bit có dấu biểu diễn bằng bù hai, và cho ra tích $P=A\times B$ rộng 32 bit, cũng là số có dấu bù hai. Mạch hoàn toàn tổ hợp, không có xung nhịp hay tín hiệu điều khiển; kết quả hợp lệ sau độ trễ tổ hợp của mạch.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{|l|c|c|p{6cm}|}
+\hline
+\textbf{Cổng} & \textbf{Hướng} & \textbf{Độ rộng} & \textbf{Mô tả} \\ \hline
+$A$ (\texttt{i\_a}) & vào & 16 & số bị nhân, bù hai, miền $[-2^{15},\,2^{15}-1]$ \\ \hline
+$B$ (\texttt{i\_b}) & vào & 16 & số nhân, bù hai, miền $[-2^{15},\,2^{15}-1]$ \\ \hline
+$P$ (\texttt{o\_product}) & ra & 32 & tích $A\times B$, bù hai \\ \hline
+\end{tabular}
+\caption{Giao diện của bộ nhân 16 bit.}
+\label{tab:mul-ports}
+\end{table}
+
+Tích của hai số 16 bit có dấu nằm trong khoảng $\left[-2^{30}+2^{15},\,2^{30}\right]$, do đó luôn biểu diễn được trong 32 bit và phép nhân không bao giờ tràn.
+
+\subsubsection{Luồng xử lý}
+
+Bộ nhân được xây dựng theo kiến trúc nhân song song gồm bốn bước tính toán nối tiếp, cộng với một khối tính riêng hai bit cao nhất (Hình~\ref{fig:mul-datapath}):
+\begin{enumerate}
+  \item \textbf{Mã hóa Booth radix-4} cho $B$: chuyển 16 bit của $B$ thành 8 chữ số thuộc $\{-2,-1,0,+1,+2\}$, giảm số tích riêng phần xuống một nửa.
+  \item \textbf{Tạo tích riêng phần}: từ $A$ và mỗi chữ số Booth tạo ra một hàng 17 bit, gồm 8 hàng.
+  \item \textbf{Mở rộng dấu}: đảo bit dấu của mỗi hàng và cộng một hằng số $K$, để không phải mở rộng dấu từng hàng ra toàn bộ 32 bit.
+  \item \textbf{Nén bằng cây Dadda}: gom 151 bit của các hàng, bit cộng bù và hằng số $K$ xuống còn hai số 30 bit trong 4 tầng bộ cộng.
+  \item \textbf{Cộng cuối bằng Brent--Kung}: cộng hai số 30 bit thành 30 bit thấp của tích bằng bộ cộng tiền tố song song.
+  \item \textbf{Bypass hai bit cao}: hai bit $P_{31},P_{30}$ được suy ra trực tiếp từ dấu và giá trị đặc biệt của $A$, $B$, chạy song song với đường chính.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{mul_datapath.png}
+\caption{Sơ đồ khối của bộ nhân 16 bit.}
+\label{fig:mul-datapath}
+\end{figure}
+
+\subsubsection{Phân cấp module}
+
+Bảng~\ref{tab:mul-hier} liệt kê các module cấu thành bộ nhân và số lần mỗi module được dùng.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{|p{4.2cm}|p{4.4cm}|p{3.4cm}|}
+\hline
+\textbf{Module} & \textbf{Chức năng} & \textbf{Số bản sao} \\ \hline
+\texttt{booth\_enc\_16b} & mã hóa Booth cho toàn bộ $B$ & 1 \\ \hline
+\texttt{boothradix4} & một bộ mã hóa ba bit & 8 \\ \hline
+\texttt{partialproduct\_gen\_16b} & tạo 8 tích riêng phần & 1 \\ \hline
+\texttt{partialproduct\_16b} & một hàng tích riêng phần 17 bit & 8 \\ \hline
+\texttt{signextension\_16b} & đảo bit dấu, tạo hằng $K$ & 1 \\ \hline
+\texttt{daddatree\_16b} & cây nén Dadda & 1 \\ \hline
+\texttt{fulladder} & bộ cộng đầy đủ & 91 (trong cây Dadda) \\ \hline
+\texttt{halfadder} & bộ cộng nửa & 14 (cây Dadda) + 8 (tích riêng phần) \\ \hline
+\texttt{brentkung\_30b} & bộ cộng tiền tố 30 bit & 1 \\ \hline
+\texttt{blackcell}, \texttt{greycell} & ô tiền tố & 22 và 29 \\ \hline
+\texttt{msb\_bypass\_16b} & tính hai bit cao & 1 \\ \hline
+\end{tabular}
+\caption{Phân cấp module của bộ nhân 16 bit.}
+\label{tab:mul-hier}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Bộ mã hóa Booth radix-4}
+\label{subsec:booth}
+
+\subsubsection{Cơ sở lý thuyết}
+
+Số nhân $B$ dạng bù hai 16 bit có giá trị
+\begin{equation}
+B = -b_{15}2^{15} + \sum_{i=0}^{14} b_i 2^i .
+\end{equation}
+Với quy ước $b_{-1}=0$, có thể viết lại thành tổng các hiệu của hai bit liền kề:
+\begin{equation}
+B = \sum_{i=0}^{15} \left(b_{i-1}-b_i\right)2^{i}.
+\label{eq:booth-diff}
+\end{equation}
+Thật vậy, $\sum_{i=0}^{15} b_{i-1}2^i=\sum_{i=0}^{14} b_i 2^{i+1}$, trừ đi $\sum_{i=0}^{15} b_i 2^i$ cho kết quả $\sum_{i=0}^{14} b_i 2^i - b_{15}2^{15}$, đúng bằng $B$.
+
+Gom hai số hạng liền kề $2k$ và $2k+1$ của (\ref{eq:booth-diff}):
+\begin{equation}
+\left(b_{2k-1}-b_{2k}\right)2^{2k} + \left(b_{2k}-b_{2k+1}\right)2^{2k+1}
+= 4^k\left(-2b_{2k+1}+b_{2k}+b_{2k-1}\right).
+\end{equation}
+Vậy
+\begin{equation}
+B = \sum_{k=0}^{7} d_k\,4^k,
+\qquad
+d_k = -2\,b_{2k+1} + b_{2k} + b_{2k-1},
+\qquad d_k \in \{-2,-1,0,+1,+2\}.
+\end{equation}
+Đây là mã hóa Booth radix-4 (còn gọi là Booth cải tiến). Mỗi chữ số $d_k$ được xác định bởi một nhóm ba bit $(b_{2k+1},b_{2k},b_{2k-1})$; hai nhóm liền kề dùng chung một bit.
+
+\paragraph{Lợi ích.} Số tích riêng phần giảm từ 16 (phép nhân dịch-cộng thông thường) xuống 8. Mỗi tích riêng phần có dạng $d_kA\cdot4^k$ với $d_k\in\{0,\pm1,\pm2\}$, tạo được chỉ bằng phép dịch trái một bit và phép đảo bit, không cần bộ nhân.
+
+\paragraph{Ví dụ.} Với $B=-1234$, biểu diễn bù hai 16 bit là $1111101100101110_2$. Các chữ số Booth là
+\begin{equation}
+(d_7,d_6,\dots,d_0) = (0,\,0,\,-1,\,-1,\,+1,\,-1,\,0,\,-2),
+\end{equation}
+và $\sum d_k 4^k = -2 + 0\cdot4 -1\cdot16 + 1\cdot64 -1\cdot256 -1\cdot1024 = -1234$ đúng bằng $B$.
+
+\subsubsection{Bảng chân trị và biểu thức logic}
+
+Bảng~\ref{tab:booth} cho quan hệ giữa ba bit đầu vào và chữ số $d_k$. Mỗi chữ số được mã hóa thành năm tín hiệu: $p_1$ (chọn $+A$), $n_1$ (chọn $-A$), $p_2$ (chọn $+2A$), $n_2$ (chọn $-2A$) và $negc$ (bit cần cộng thêm để hoàn thành phép lấy bù hai ở các chữ số âm).
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{|c|c|c|c|c|c|c|c|c|l|}
+\hline
+$b_{2k+1}$ & $b_{2k}$ & $b_{2k-1}$ & $d_k$ & $p_1$ & $n_1$ & $p_2$ & $n_2$ & $negc$ & Ý nghĩa \\ \hline
+0 & 0 & 0 & $0$  & 0 & 0 & 0 & 0 & 0 & chuỗi bit 0 \\ \hline
+0 & 0 & 1 & $+1$ & 1 & 0 & 0 & 0 & 0 & kết thúc chuỗi bit 1 \\ \hline
+0 & 1 & 0 & $+1$ & 1 & 0 & 0 & 0 & 0 & một bit 1 đơn lẻ \\ \hline
+0 & 1 & 1 & $+2$ & 0 & 0 & 1 & 0 & 0 & kết thúc chuỗi bit 1 \\ \hline
+1 & 0 & 0 & $-2$ & 0 & 0 & 0 & 1 & 1 & bắt đầu chuỗi bit 1 \\ \hline
+1 & 0 & 1 & $-1$ & 0 & 1 & 0 & 0 & 1 & kết thúc và bắt đầu chuỗi bit 1 \\ \hline
+1 & 1 & 0 & $-1$ & 0 & 1 & 0 & 0 & 1 & bắt đầu chuỗi bit 1 \\ \hline
+1 & 1 & 1 & $0$  & 0 & 0 & 0 & 0 & 0 & giữa chuỗi bit 1 \\ \hline
+\end{tabular}
+\caption{Bảng chân trị của bộ mã hóa Booth radix-4.}
+\label{tab:booth}
+\end{table}
+
+Đặt $(x_2,x_1,x_0)=(b_{2k+1},b_{2k},b_{2k-1})$, các biểu thức logic là:
+\begin{align}
+p_1 &= \overline{x_2}\,(x_1\oplus x_0), &
+n_1 &= x_2\,(x_1\oplus x_0), \\
+p_2 &= \overline{x_2}\,x_1\,x_0, &
+n_2 &= x_2\,\overline{x_1}\,\overline{x_0}, \\
+negc &= x_2\,\overline{(x_1 x_0)} .
+\end{align}
+Ở tổ hợp $111$, chữ số bằng 0 nên tất cả năm tín hiệu đều bằng 0: tích riêng phần của hàng đó là toàn bit 0 và không có phần cộng bù 1. Việc mã hóa one-hot (tối đa một trong bốn tín hiệu $p_1,n_1,p_2,n_2$ bằng 1) giúp bước chọn ở khối tiếp theo chỉ cần một cổng AND--OR.
+
+\subsubsection{Thiết kế}
+
+Khối mã hóa gồm 8 bộ mã hóa giống hệt nhau (\texttt{boothradix4}), bộ thứ $k$ nhận ba bit $(b_{2k+1},b_{2k},b_{2k-1})$ của chuỗi $\{B,0\}$, trong đó bit giả $b_{-1}=0$ được ghép vào vị trí thấp nhất. Đầu ra của toàn khối là năm vector 8 bit $p_1,n_1,p_2,n_2,negc$ (mỗi bit ứng với một hàng). Tám bộ mã hóa chạy song song và chỉ gồm vài cổng logic hai tầng, nên độ trễ của khối rất nhỏ so với phần còn lại của mạch.
+
+%------------------------------------------------------------------------------
+\subsection{Khối tạo tích riêng phần}
+\label{subsec:pp}
+
+\subsubsection{Cơ sở lý thuyết}
+
+Tích riêng phần thứ $k$ có giá trị
+\begin{equation}
+PP_k = d_k\cdot A\cdot 4^k,
+\end{equation}
+tức là hàng thứ $k$ lệch sang trái $2k$ bit so với hàng đầu tiên. Tổng của tám hàng cho tích: $P=\sum_{k=0}^{7}PP_k$. Để tạo $d_kA$:
+\begin{itemize}
+  \item $d_k=+1$: lấy $A$; $d_k=+2$: lấy $A$ dịch trái một bit ($2A$);
+  \item $d_k=-1$: lấy $-A=\overline{A}+1$; $d_k=-2$: lấy $-2A=\overline{2A}+1$;
+  \item $d_k=0$: toàn bit 0.
+\end{itemize}
+Với chữ số âm, mạch chỉ đảo bit và để phần cộng $+1$ ($negc_k$) cộng sau ở bit thấp nhất của hàng. Cách này tránh phải đặt một bộ cộng riêng cho từng hàng.
+
+\paragraph{Biểu thức từng bit.}
+Gọi $a_{16}=a_{15}$ (mở rộng dấu một bit) và $a_{-1}=0$. Bit $j$ ($0\le j\le16$) của hàng $k$ là
+\begin{equation}
+r_{k,j} = p_1\,a_j + n_1\,\overline{a_j} + p_2\,a_{j-1} + n_2\,\overline{a_{j-1}} .
+\end{equation}
+Vì $p_1,n_1,p_2,n_2$ là one-hot nên mỗi bit chỉ nhận một trong bốn nguồn (hoặc bằng 0 khi cả bốn bằng 0).
+
+\paragraph{Vì sao đủ 17 bit.}
+$A\in[-2^{15},2^{15}-1]$ nên $\pm A$ và $2A$ đều nằm trong $[-2^{16},2^{16}-1]$, vừa với số có dấu 17 bit. Riêng trường hợp $-2A$ với $A=-2^{15}$ cho $2^{16}$, vượt miền 17 bit; tuy nhiên mạch chỉ lưu $\overline{2A}=-2A-1=2^{16}-1$ (vừa 17 bit) và phần $+1$ được tách riêng thành $negc$, nên hàng 17 bit không bao giờ tràn.
+
+\subsubsection{Thiết kế}
+
+Mỗi hàng (\texttt{partialproduct\_16b}) nhận $A$, năm tín hiệu Booth của chữ số tương ứng và cho ra hàng 17 bit cùng một bit nhớ $cy_k$:
+\begin{itemize}
+  \item bit $r_{k,j}$ với $j\ge1$ lấy trực tiếp từ biểu thức trên;
+  \item bit thấp nhất $r_{k,0}$ được đưa vào một bộ cộng nửa cùng với $negc_k$; tổng ghi vào bit $0$ của hàng (cột $2k$ của phép cộng chung), còn carry của bộ cộng nửa chính là $cy_k$, có trọng số $2^{2k+1}$ (cột $2k+1$).
+\end{itemize}
+Khối \texttt{partialproduct\_gen\_16b} gồm 8 hàng như vậy, tổng cộng $8\times17=136$ bit hàng và 8 bit $cy$. Bảng~\ref{tab:pp-map} cho vị trí cột mà từng hàng chiếm trong phép cộng chung.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{|c|c|c|c|}
+\hline
+\textbf{Hàng $k$} & \textbf{Cột chiếm} & \textbf{Cột của $cy_k$} & \textbf{Cột bit dấu} \\ \hline
+0 & 0--16  & 1  & 16 \\ \hline
+1 & 2--18  & 3  & 18 \\ \hline
+2 & 4--20  & 5  & 20 \\ \hline
+3 & 6--22  & 7  & 22 \\ \hline
+4 & 8--24  & 9  & 24 \\ \hline
+5 & 10--26 & 11 & 26 \\ \hline
+6 & 12--28 & 13 & 28 \\ \hline
+7 & 14--30 & 15 & 30 \\ \hline
+\end{tabular}
+\caption{Vị trí cột của các hàng tích riêng phần.}
+\label{tab:pp-map}
+\end{table}
+
+%------------------------------------------------------------------------------
+\subsection{Khối mở rộng dấu}
+\label{subsec:signext}
+
+\subsubsection{Cơ sở lý thuyết}
+
+Mỗi hàng $k$ là số có dấu 17 bit, với bit dấu $s_k$ có trọng số $-2^{16}$ (trước khi dịch):
+\begin{equation}
+PP_k = \left(-s_k 2^{16} + R_k\right)4^k,
+\end{equation}
+trong đó $R_k$ là giá trị không dấu của 16 bit thấp. Nếu mở rộng dấu của từng hàng ra toàn bộ độ rộng của tích, mỗi hàng sẽ thêm hàng chục bit bản sao của $s_k$ và làm tăng đáng kể số bit cần nén.
+
+Phương pháp được dùng thay thế dựa trên đẳng thức, với $s\in\{0,1\}$:
+\begin{equation}
+-s\,2^{p} = \overline{s}\,2^{p} - 2^{p}.
+\end{equation}
+Nghĩa là có thể thay bit dấu $s$ bằng bit đảo $\overline{s}$ cùng vị trí, rồi trừ đi $2^{p}$. Phần trừ của tất cả các hàng gom thành một hằng số duy nhất, cộng một lần cho toàn bộ phép nhân.
+
+Với $p_k = 16+2k$ là cột của bit dấu hàng $k$, tổng các hằng số cần bù là $-\sum_k 2^{p_k}$. Hàng $k=7$ có bit dấu ở cột 30, nằm ngoài 30 cột (0--29) do cây nén và bộ cộng xử lý; phần đó nằm trong hai bit cao do khối bypass tính (mục~\ref{subsec:bypass}), nên bit dấu của hàng cuối bị bỏ và hằng số chỉ gồm bảy số hạng $k=0,\dots,6$. Tính theo modulo $2^{30}$:
+\begin{align}
+K &= -\sum_{k=0}^{6} 2^{16+2k} = -2^{16}\cdot\frac{4^7-1}{3} = -5461\cdot 2^{16} \\
+  &\equiv \left(2^{14}-5461\right)2^{16} = 10923\cdot 2^{16} \pmod{2^{30}}.
+\end{align}
+Vì $10923 = 10101010101011_2$, hằng số $K$ có tám bit 1 ở các cột $16$, $17$, $19$, $21$, $23$, $25$, $27$ và $29$.
+
+\subsubsection{Thiết kế}
+
+Khối mở rộng dấu thực hiện:
+\begin{itemize}
+  \item đảo bit dấu (bit thứ 17) của mỗi hàng trong bảy hàng đầu, mỗi hàng chỉ tốn một cổng NOT;
+  \item bỏ bit dấu của hàng thứ tám, chỉ giữ 16 bit thấp;
+  \item cấp tám bit hằng số $K$ tại các cột nêu trên.
+\end{itemize}
+Đầu ra gồm 119 bit của bảy hàng đầu ($7\times17$), 16 bit của hàng cuối và 8 bit hằng số.
+
+%------------------------------------------------------------------------------
+\subsection{Cây nén Dadda}
+\label{subsec:dadda}
+
+\subsubsection{Cơ sở lý thuyết}
+
+Sau khi mở rộng dấu, ta có nhiều bit cùng trọng số cần cộng, xếp thành các cột. Cây nén (compressor tree) giảm số bit mỗi cột xuống còn hai bằng các phần tử:
+\begin{itemize}
+  \item \textbf{Bộ cộng đầy đủ (FA)}: ba bit cùng cột vào, cho ra một bit tổng ở cột đó và một bit nhớ ở cột kế tiếp;
+  \item \textbf{Bộ cộng nửa (HA)}: hai bit vào, một tổng và một bit nhớ.
+\end{itemize}
+Trong một tầng, mọi phần tử hoạt động song song và carry chỉ đi sang cột kế tiếp của tầng sau, nên không có lan truyền carry theo chiều ngang trong cây. Số tầng chỉ phụ thuộc vào chiều cao cột lớn nhất.
+
+Dadda khác Wallace ở chỗ nén chậm nhất có thể: chỉ giảm chiều cao cột đến mục tiêu của tầng đó, rồi dừng. Chiều cao mục tiêu theo dãy
+\begin{equation}
+d_1=2,\qquad d_{j+1}=\left\lfloor \tfrac{3}{2}\,d_j\right\rfloor
+\;\Rightarrow\; 2,\;3,\;4,\;6,\;9,\;13,\dots
+\end{equation}
+Ở mỗi tầng, mục tiêu là số lớn nhất trong dãy mà nhỏ hơn chiều cao cột lớn nhất hiện tại. Cách này dùng ít bộ cộng nhất trong các cây nén có cùng số tầng, và các tầng đầu thường dùng bộ cộng nửa rất ít.
+
+\paragraph{Điều kiện tại mỗi cột.} Gọi $h$ là số bit hiện có của một cột (cộng cả carry vừa sinh ra ở cột bên phải trong tầng này) và $t$ là chiều cao mục tiêu. Nếu $h-t\ge2$, dùng một FA ($h$ giảm 2); nếu $h-t=1$, dùng một HA ($h$ giảm 1); nếu $h\le t$, để nguyên.
+
+\subsubsection{Chiều cao cột và các tầng nén}
+
+Số bit của từng cột trước khi nén, bao gồm tám bit $cy_k$ và tám bit hằng số $K$, cho ở bảng đầu tiên của Bảng~\ref{tab:dadda-heights} (hàng ``trước''). Tổng cộng là 151 bit, chiều cao lớn nhất bằng 9 ở cột 15 và 16. Vì 9 là một số hạng trong dãy trên, dãy mục tiêu từ đó là $9\to6\to4\to3\to2$, tức 4 tầng nén.
+
+\begin{table}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{|l|*{15}{c|}}
+\hline
+\textbf{Cột} & 0 & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 & 9 & 10 & 11 & 12 & 13 & 14 \\ \hline
+trước    & 1 & 2 & 2 & 3 & 3 & 4 & 4 & 5 & 5 & 6 & 6 & 7 & 7 & 8 & 8 \\ \hline
+sau tầng 1 (mục tiêu 6) & 1 & 2 & 2 & 3 & 3 & 4 & 4 & 5 & 5 & 6 & 6 & 6 & 6 & 6 & 6 \\ \hline
+sau tầng 2 (mục tiêu 4) & 1 & 2 & 2 & 3 & 3 & 4 & 4 & 4 & 4 & 4 & 4 & 4 & 4 & 4 & 4 \\ \hline
+sau tầng 3 (mục tiêu 3) & 1 & 2 & 2 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 \\ \hline
+sau tầng 4 (mục tiêu 2) & 1 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 \\ \hline
+\hline
+\textbf{Cột} & 15 & 16 & 17 & 18 & 19 & 20 & 21 & 22 & 23 & 24 & 25 & 26 & 27 & 28 & 29 \\ \hline
+trước    & 9 & 9 & 8 & 7 & 7 & 6 & 6 & 5 & 5 & 4 & 4 & 3 & 3 & 2 & 2 \\ \hline
+sau tầng 1 (mục tiêu 6) & 6 & 6 & 6 & 6 & 6 & 6 & 6 & 6 & 5 & 4 & 4 & 3 & 3 & 2 & 2 \\ \hline
+sau tầng 2 (mục tiêu 4) & 4 & 4 & 4 & 4 & 4 & 4 & 4 & 4 & 4 & 4 & 4 & 4 & 3 & 2 & 2 \\ \hline
+sau tầng 3 (mục tiêu 3) & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 3 & 2 \\ \hline
+sau tầng 4 (mục tiêu 2) & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 & 2 \\ \hline
+\end{tabular}}
+\caption{Số bit trong mỗi cột trước và sau từng tầng nén của cây Dadda.}
+\label{tab:dadda-heights}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{|c|c|c|c|c|c|}
+\hline
+\textbf{Tầng} & \textbf{Mục tiêu} & \textbf{Số FA} & \textbf{Số HA} & \textbf{Số bit sau} & \textbf{Cột nén} \\ \hline
+1 & 6 & 15 & 6 & 136 & 11--21 \\ \hline
+2 & 4 & 30 & 4 & 106 & 7--25 \\ \hline
+3 & 3 & 21 & 2 & 85 & 5--27 \\ \hline
+4 & 2 & 25 & 2 & 60 & 3--29 \\ \hline
+\textbf{Tổng} & & \textbf{91} & \textbf{14} & & \\ \hline
+\end{tabular}
+\caption{Số phần tử nén của từng tầng trong cây Dadda.}
+\label{tab:dadda-stages}
+\end{table}
+
+Mỗi FA làm số bit giảm đi 1 (ba bit vào, hai bit ra), còn HA giữ nguyên số bit (hai vào, hai ra). Do đó từ 151 bit, với 91 FA, còn lại $151-91=60$ bit, đúng bằng hai bit mỗi cột trên 30 cột. Carry ra khỏi cột 29 bị bỏ vì kết quả chỉ cần modulo $2^{30}$ ở bước này.
+
+\subsubsection{Thiết kế}
+
+Cây nén nhận các bit từ khối mở rộng dấu (119 bit và 16 bit), 8 bit $cy_k$ từ khối tạo tích riêng phần và 8 bit hằng số $K$, cho ra hai vector $S$ và $C$ rộng 30 bit. Cột 0 chỉ có một bit nên nối thẳng vào $S$, $C_0=0$; các cột còn lại có hai bit. Độ trễ của cây bằng 4 tầng FA và không phụ thuộc vào cách nối các hàng với nhau.
+
+%------------------------------------------------------------------------------
+\subsection{Bộ cộng Brent--Kung 30 bit}
+\label{subsec:bk}
+
+\subsubsection{Cơ sở lý thuyết}
+
+Bộ cộng nối tiếp carry (ripple-carry) có độ trễ tỷ lệ với số bit vì carry phải đi qua từng bit. Bộ cộng tiền tố song song (parallel-prefix adder) tính carry của mọi bit bằng một cây toán tử kết hợp có độ sâu tỷ lệ với $\log_2 N$.
+
+Với hai toán hạng $S$ và $C$, ở mỗi bit $i$ định nghĩa:
+\begin{equation}
+g_i = S_i C_i \ \text{(sinh carry)},\qquad p_i = S_i \oplus C_i \ \text{(truyền carry)}.
+\end{equation}
+Hai nhóm bit liền kề được gộp bằng toán tử $\circ$:
+\begin{equation}
+(g,p)\circ(g',p') = \bigl(g + p\,g',\; p\,p'\bigr),
+\end{equation}
+trong đó $(g,p)$ là nhóm cao và $(g',p')$ là nhóm thấp. Vì $\circ$ có tính kết hợp nên có thể gộp theo bất kỳ thứ tự cây nào. Gọi $G_{i:0}$ là carry sinh ra từ các bit $0$ đến $i$ thì
+\begin{equation}
+\text{sum}_0 = p_0,\qquad \text{sum}_i = p_i \oplus G_{i-1:0}\quad (i\ge1).
+\end{equation}
+
+\paragraph{Hai loại ô.} Khi nhóm thấp bắt đầu từ bit 0, kết quả $G_{i:0}$ chỉ cần thành phần $g$, nên chỉ cần ô \textbf{xám} (grey cell, một cổng AND--OR, đầu ra $g$). Ngược lại, kết quả còn phải gộp tiếp với nhóm thấp hơn nên cần cả $g$ và $p$: ô \textbf{đen} (black cell, đầu ra $g$ và $p$).
+
+\paragraph{Kiến trúc Brent--Kung.} Brent--Kung gồm hai pha:
+\begin{itemize}
+  \item \textbf{Pha lên (up-sweep):} ở bậc $2^j$ ($j=0,1,2,3$), gộp các cặp để mọi vị trí $i$ thỏa $(i+1)$ chia hết cho $2^{j+1}$ có nhóm phủ $2^{j+1}$ bit; riêng nhóm bắt đầu từ bit 0 là tiền tố hoàn chỉnh.
+  \item \textbf{Pha xuống (down-sweep):} ở các bậc ngược lại $8,4,2,1$, bổ sung tiền tố hoàn chỉnh cho các vị trí còn lại bằng cách gộp nhóm của chúng với tiền tố hoàn chỉnh ngay bên dưới.
+\end{itemize}
+So với các kiến trúc khác (Bảng~\ref{tab:adder-compare}), Brent--Kung có số ô ít nhất trong các bộ cộng tiền tố có độ sâu logarit, đổi lại độ sâu lớn hơn Kogge--Stone và Sklansky nhưng fan-out thấp.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{|l|c|c|p{5cm}|}
+\hline
+\textbf{Kiến trúc} & \textbf{Độ sâu} & \textbf{Số ô} & \textbf{Đặc điểm} \\ \hline
+Ripple-carry & $N$ & $N$ & ít phần tử nhất, chậm nhất \\ \hline
+Kogge--Stone & $\log_2 N$ & $N\log_2 N$ & nhanh nhất, nhiều ô và dây \\ \hline
+Brent--Kung  & $\approx 2\log_2 N - 1$ & $\approx 2N$ & ít ô, fan-out thấp, định tuyến đơn giản \\ \hline
+\end{tabular}
+\caption{So sánh định tính các kiến trúc bộ cộng (với $N$ bit).}
+\label{tab:adder-compare}
+\end{table}
+
+\subsubsection{Chi tiết các tầng của bộ cộng 30 bit}
+
+Bộ cộng 30 bit trong thiết kế có 8 tầng ô tiền tố (4 tầng lên, 4 tầng xuống). Bảng~\ref{tab:bk-cells} nêu vị trí và số ô ở từng tầng; vị trí $i$ là chỉ số bit cao nhất của nhóm được gộp.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{|l|p{5.2cm}|c|c|}
+\hline
+\textbf{Pha, bậc} & \textbf{Vị trí bit $i$ được gộp} & \textbf{Ô đen} & \textbf{Ô xám} \\ \hline
+Lên, bậc 1  & $i=1,3,5,\dots,29$ (lẻ)       & 14 & 1 \\ \hline
+Lên, bậc 2  & $i=3,7,11,\dots,27$           & 6  & 1 \\ \hline
+Lên, bậc 4  & $i=7,15,23$                   & 2  & 1 \\ \hline
+Lên, bậc 8  & $i=15$                        & 0  & 1 \\ \hline
+Xuống, bậc 8 & $i=23$                       & 0  & 1 \\ \hline
+Xuống, bậc 4 & $i=11,19,27$                 & 0  & 3 \\ \hline
+Xuống, bậc 2 & $i=5,9,13,\dots,29$          & 0  & 7 \\ \hline
+Xuống, bậc 1 & $i=2,4,6,\dots,28$ (chẵn)    & 0  & 14 \\ \hline
+\textbf{Tổng} & & \textbf{22} & \textbf{29} \\ \hline
+\end{tabular}
+\caption{Cấu hình các ô tiền tố của bộ cộng Brent--Kung 30 bit.}
+\label{tab:bk-cells}
+\end{table}
+
+Có $14+6+2+0=22$ ô đen và $29$ ô xám, đúng bằng số vị trí $i=1,\dots,29$ cần tiền tố hoàn chỉnh. Carry ra khỏi bit 29 ($G_{29:0}$) được tính nhưng không dùng đến vì kết quả cộng chỉ lấy 30 bit thấp. Độ sâu 8 tầng ô (cộng thêm một cổng XOR cuối) ngắn hơn nhiều so với 30 tầng của bộ cộng nối tiếp carry cùng độ rộng.
+
+\subsubsection{Thiết kế}
+
+Bộ cộng nhận hai vector 30 bit $S$, $C$ từ cây Dadda; các tín hiệu $g_i$, $p_i$ được tạo bằng cổng AND và XOR; sau đó các ô tiền tố ghép theo bảng trên; cuối cùng mỗi bit tổng là một cổng XOR giữa $p_i$ và carry tiền tố tương ứng. Đầu ra là 30 bit thấp của tích.
+
+%------------------------------------------------------------------------------
+\subsection{Khối bypass hai bit cao}
+\label{subsec:bypass}
+
+\subsubsection{Cơ sở lý thuyết}
+
+Do tích nằm trong $\left[-2^{30}+2^{15},\,2^{30}\right]$, hai bit cao nhất $P_{31}P_{30}$ chỉ nhận ba giá trị (Bảng~\ref{tab:msb-cases}):
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{|l|c|p{6.5cm}|}
+\hline
+\textbf{Điều kiện} & $P_{31}P_{30}$ & \textbf{Lý do} \\ \hline
+$P<0$ & 11 & mở rộng dấu của số âm trong khoảng $[-2^{30},0)$ \\ \hline
+$0\le P<2^{30}$ & 00 & phần cao của số không âm nhỏ hơn $2^{30}$ \\ \hline
+$P=2^{30}$ & 01 & chỉ xảy ra khi $A=B=-2^{15}$ \\ \hline
+\end{tabular}
+\caption{Các trường hợp của hai bit cao nhất.}
+\label{tab:msb-cases}
+\end{table}
+
+Tích âm khi và chỉ khi cả hai toán hạng khác 0 và có dấu khác nhau. Giá trị $2^{30}$ chỉ đạt được khi $A=B=-2^{15}$ (mọi cặp khác có $|P|<2^{30}$). Vậy:
+\begin{equation}
+P_{31} = \bigl(A\neq0\bigr)\bigl(B\neq0\bigr)\bigl(a_{15}\oplus b_{15}\bigr),
+\qquad
+P_{30} = P_{31} + \bigl(A=-2^{15}\bigr)\bigl(B=-2^{15}\bigr).
+\end{equation}
+Hai bit cao do đó được tính trực tiếp từ đầu vào, độc lập với đường chính; cây nén và bộ cộng chỉ cần xử lý 30 cột thay vì 32 cột, giảm số bộ cộng và độ sâu của bộ cộng cuối.
+
+\subsubsection{Thiết kế}
+
+Khối bypass gồm: hai bộ so sánh khác 0 (OR rút gọn 16 bit) cho từng toán hạng, một cổng XOR cho hai bit dấu, bộ so sánh bằng $-2^{15}$ cho trường hợp đặc biệt $2^{30}$, và vài cổng AND--OR để kết hợp. Khối này chạy song song với đường tính chính và có độ trễ nhỏ hơn đường chính, nên không làm tăng độ trễ của bộ nhân.
+
+\subsection{Ghép các khối}
+
+Hai bit cao từ khối bypass và 30 bit thấp từ bộ cộng Brent--Kung được ghép thành tích 32 bit $P=\{P_{31},P_{30},\text{prod\_lo}[29{:}0]\}$ (xem Hình~\ref{fig:mul-datapath}). Bảng~\ref{tab:mul-summary} tóm tắt kích thước của bộ nhân.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{|l|c|}
+\hline
+\textbf{Thông số} & \textbf{Giá trị} \\ \hline
+Số tích riêng phần & 8 hàng $\times$ 17 bit \\ \hline
+Tổng số bit trước nén & 151 \\ \hline
+Chiều cao cột lớn nhất & 9 \\ \hline
+Số tầng nén Dadda & 4 \\ \hline
+Bộ cộng đầy đủ / nửa trong cây Dadda & 91 / 14 \\ \hline
+Bộ cộng nửa trong các hàng tích riêng phần & 8 \\ \hline
+Bộ cộng cuối & Brent--Kung 30 bit (8 tầng ô) \\ \hline
+Ô tiền tố đen / xám & 22 / 29 \\ \hline
+\end{tabular}
+\caption{Tóm tắt tài nguyên của bộ nhân 16 bit.}
+\label{tab:mul-summary}
+\end{table}
+
+%==============================================================================
+\section{Datapath tổng quát}
+\label{sec:datapath}
+
+\subsection{Giao diện và yêu cầu chức năng}
+
+MAC (Multiply--Accumulate) thực hiện phép tính tích lũy
+\begin{equation}
+Y \leftarrow Y + A\times B ,
+\end{equation}
+hoặc $Y\leftarrow A\times B$ nếu cặp toán hạng bắt đầu một tổng mới (có tín hiệu xóa). $A$, $B$ là số 16 bit có dấu, $Y$ là số 32 bit có dấu. Dữ liệu được đưa vào dưới dạng luồng: mỗi chu kỳ có thể có một cặp toán hạng hợp lệ và MAC không bao giờ bắt bên gửi phải chờ.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{|l|c|c|p{7.2cm}|}
+\hline
+\textbf{Cổng} & \textbf{Hướng} & \textbf{Rộng} & \textbf{Mô tả} \\ \hline
+\texttt{clk\_i} & vào & 1 & Xung nhịp, mọi thanh ghi dùng cạnh lên. \\ \hline
+\texttt{rst\_ni} & vào & 1 & Reset bất đồng bộ, tích cực mức thấp. Khi reset hoạt động, các ngõ ra \texttt{mac\_dat\_o}, \texttt{mac\_ovf\_o}, \texttt{mac\_vld\_o} bị giữ ở 0. Việc nhả reset đồng bộ với \texttt{clk\_i}. \\ \hline
+\texttt{op\_adat\_i} & vào & 16 & Toán hạng $A$, số bị nhân, bù hai. \\ \hline
+\texttt{op\_bdat\_i} & vào & 16 & Toán hạng $B$, số nhân, bù hai. \\ \hline
+\texttt{op\_vld\_i} & vào & 1 & Toán hạng hợp lệ trong chu kỳ này. Khi bằng 0, các ngõ vào toán hạng bị bỏ qua. \\ \hline
+\texttt{op\_clr\_i} & vào & 1 & Cặp này bắt đầu tổng mới: $Y\leftarrow A\times B$. Tác động chỉ lên cặp đó. \\ \hline
+\texttt{mac\_dat\_o} & ra & 32 & Kết quả $Y$ (bộ tích lũy), bù hai. Chỉ thay đổi trong chu kỳ kết quả hợp lệ, giữ nguyên ở các chu kỳ khác. \\ \hline
+\texttt{mac\_vld\_o} & ra & 1 & \texttt{op\_vld\_i} trễ $L$ chu kỳ; báo \texttt{mac\_dat\_o} và \texttt{mac\_ovf\_o} đang hiển thị kết quả của một cặp hợp lệ. \\ \hline
+\texttt{mac\_ovf\_o} & ra & 1 & Cờ tràn dạng dính (sticky): bật cùng kết quả của phép cộng tràn đầu tiên, về 0 cùng kết quả của cặp tiếp theo có \texttt{op\_clr\_i}. \\ \hline
+\end{tabular}
+\caption{Giao diện của MAC.}
+\label{tab:mac-ports}
+\end{table}
+
+\subsection{Sơ đồ datapath và phân tầng pipeline}
+
+Datapath của MAC (Hình~\ref{fig:topmodule}) gồm hai tầng pipeline ngăn cách bằng thanh ghi:
+\begin{itemize}
+  \item \textbf{Tầng 1}: các thanh ghi toán hạng chốt $A$, $B$ và $\text{clr}$.
+  \item \textbf{Tầng 2}: bộ nhân, bộ cộng 32 bit, thanh ghi tích lũy $Y$ và thanh ghi cờ tràn.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{topmodule.png}
+\caption{Datapath tổng quát của MAC.}
+\label{fig:topmodule}
+\end{figure}
+
+Bảng~\ref{tab:mac-signals} liệt kê các tín hiệu nội bộ chính trong sơ đồ.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{|l|c|p{8.4cm}|}
+\hline
+\textbf{Tín hiệu} & \textbf{Rộng} & \textbf{Ý nghĩa} \\ \hline
+$a\_q$, $b\_q$ & 16 & toán hạng đã chốt ở tầng 1 \\ \hline
+$clr\_q$ & 1 & tín hiệu xóa đã chốt cùng cặp toán hạng \\ \hline
+$mul\_result$ & 32 & tích $a\_q\times b\_q$ từ bộ nhân \\ \hline
+$acc\_in$ & 32 & toán hạng thứ hai của bộ cộng: 0 nếu $clr\_q=1$, ngược lại bằng $Y$ \\ \hline
+$acc\_result$ & 32 & tổng $mul\_result+acc\_in$ \\ \hline
+$ovf\_now$ & 1 & bộ cộng báo tràn ở phép cộng hiện tại \\ \hline
+$ovf\_next$ & 1 & giá trị mới của cờ tràn dính \\ \hline
+$vld\_q1$ & 1 & \texttt{op\_vld\_i} sau một chu kỳ; điều khiển cập nhật tầng 2 \\ \hline
+\end{tabular}
+\caption{Các tín hiệu nội bộ của MAC.}
+\label{tab:mac-signals}
+\end{table}
+
+\subsection{Tầng 1: thanh ghi toán hạng}
+
+Hai toán hạng và tín hiệu xóa được lưu vào các thanh ghi (flip-flop kiểu D) có chân cho phép (enable) nối với \texttt{op\_vld\_i}. Nhờ đó:
+\begin{itemize}
+  \item khi \texttt{op\_vld\_i}=1, thanh ghi chốt cặp mới ở cạnh lên tiếp theo của xung nhịp;
+  \item khi \texttt{op\_vld\_i}=0, thanh ghi giữ giá trị cũ, và dữ liệu ở các ngõ vào (có thể chỉ là giá trị cũ lặp lại) bị bỏ qua;
+  \item MAC không điều khiển hay làm chậm bên gửi vì không có tín hiệu \emph{ready} đi ngược lại.
+\end{itemize}
+\texttt{op\_clr\_i} được lưu cùng cặp toán hạng vì nó thuộc về cặp đó và chỉ tác động lên cặp đó; nếu không được lưu, nó có thể bị áp lên một cặp khác khi cặp đi qua pipeline.
+
+\subsection{Tầng 2: nhân, cộng và tích lũy}
+
+Đầu ra các thanh ghi tầng 1 đi vào bộ nhân 16 bit (mục~\ref{sec:multiplier}) cho tích $mul\_result$ 32 bit. Tích này được cộng với giá trị
+\begin{equation}
+acc\_in =
+\begin{cases}
+0, & clr\_q = 1 \ \text{(cặp bắt đầu tổng mới)},\\
+Y, & clr\_q = 0 .
+\end{cases}
+\end{equation}
+Một bộ chọn (mux 2 vào) chọn giữa hằng 0 và $Y$ hồi tiếp. Khi có tín hiệu xóa, $acc\_in=0$ nên $Y\leftarrow A\times B$, đúng yêu cầu bắt đầu tổng mới; trường hợp ngược lại $Y\leftarrow Y+A\times B$.
+
+Bộ cộng 32 bit là bộ cộng tiền tố Brent--Kung (cùng kiến trúc với bộ cộng cuối của bộ nhân, mục~\ref{subsec:bk}) gồm 26 ô đen và 31 ô xám, với 9 tầng ô (5 tầng lên và 4 tầng xuống). Bộ cộng có hai đầu ra phụ: carry ra khỏi bit 31 (không dùng đến) và cờ tràn có dấu (mục~\ref{subsec:ovf}). Kết quả $acc\_result$ được ghi vào thanh ghi tích lũy 32 bit chỉ khi $vld\_q1=1$, nên $Y$ giữ nguyên giá trị trong những chu kỳ không có cặp hợp lệ ở tầng 2. Giá trị $Y$ vừa là ngõ ra \texttt{mac\_dat\_o}, vừa được hồi tiếp về bộ chọn $acc\_in$.
+
+\subsection{Phát hiện tràn và cờ tràn}
+\label{subsec:ovf}
+
+\subsubsection{Cơ sở lý thuyết}
+
+Khi cộng hai số bù hai $n$ bit $X$ và $Z$, tràn xảy ra khi và chỉ khi hai toán hạng cùng dấu nhưng tổng khác dấu với chúng. Điều này tương đương với việc carry đi vào bit dấu khác carry đi ra khỏi bit dấu:
+\begin{equation}
+\text{ovf\_now} = c_{n-1} \oplus c_{n},
+\end{equation}
+với $c_{n-1}$ là carry vào bit $n-1$ (bit dấu) và $c_{n}$ là carry ra khỏi bit dấu. Với $n=32$, bộ cộng Brent--Kung có sẵn hai carry này ở dạng tiền tố hoàn chỉnh: $c_{31}=G_{30:0}$ (carry vào bit dấu) và $c_{32}=G_{31:0}$ (carry ra khỏi bit dấu). Do đó $\text{ovf\_now}=G_{30:0}\oplus G_{31:0}$, chỉ tốn thêm một cổng XOR.
+
+Tích $A\times B$ có trị tuyệt đối nhiều nhất $2^{30}$ nên luôn biểu diễn được trong 32 bit. Vì vậy cặp có tín hiệu xóa không bao giờ gây tràn ($Y=A\times B$ trực tiếp); tràn chỉ xuất hiện khi cộng dồn.
+
+\subsubsection{Thiết kế cờ tràn dính}
+
+Cờ \texttt{mac\_ovf\_o} là cờ dính (sticky) và được cập nhật cùng lúc với $Y$:
+\begin{equation}
+\text{ovf}_{next} =
+\begin{cases}
+\text{ovf\_now}, & clr\_q = 1,\\
+\text{ovf} \lor \text{ovf\_now}, & clr\_q = 0.
+\end{cases}
+\end{equation}
+Mạch gồm một cổng OR (giữa cờ hiện tại và $\text{ovf\_now}$) và một bộ chọn theo $clr\_q$ trước thanh ghi cờ, thanh ghi này cũng có chân cho phép là $vld\_q1$. Hành vi:
+\begin{itemize}
+  \item cờ được bật ở phép cộng tràn đầu tiên và giữ nguyên ở các phép cộng sau, kể cả khi các phép cộng đó không tràn;
+  \item khi gặp cặp có tín hiệu xóa, cờ được nạp lại bằng $\text{ovf\_now}$ của cặp đó, tức 0, nên cờ về 0 cùng với kết quả của cặp đó.
+\end{itemize}
+Khi tràn xảy ra, $Y$ lấy 32 bit thấp của kết quả (quấn vòng, wrap-around); thiết kế không bão hòa.
+
+\subsection{Đường valid và độ trễ}
+
+Tín hiệu \texttt{op\_vld\_i} đi qua hai thanh ghi nối tiếp để tạo \texttt{mac\_vld\_o}. Đầu ra của thanh ghi thứ nhất, $vld\_q1$, cũng điều khiển chân cho phép của thanh ghi tích lũy và thanh ghi cờ tràn. Do đó \texttt{mac\_vld\_o} luôn là \texttt{op\_vld\_i} trễ đúng $L=2$ chu kỳ và chỉ bật đúng chu kỳ $Y$ vừa nhận kết quả mới.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{|c|p{10.5cm}|}
+\hline
+\textbf{Chu kỳ} & \textbf{Sự kiện đối với một cặp toán hạng} \\ \hline
+$t$   & Cặp được đưa vào cổng; \texttt{op\_vld\_i}=1. \\ \hline
+$t+1$ & Sau cạnh lên đầu tiên: cặp nằm trong các thanh ghi tầng 1 ($a\_q$, $b\_q$, $clr\_q$), $vld\_q1=1$; bộ nhân và bộ cộng đang tính. \\ \hline
+$t+2$ & Sau cạnh lên thứ hai: $Y$ và cờ tràn đã cập nhật, \texttt{mac\_vld\_o}=1. \\ \hline
+\end{tabular}
+\caption{Luồng thời gian của một cặp toán hạng trong MAC.}
+\label{tab:timeline}
+\end{table}
+
+\paragraph{Ví dụ chạy.} Bảng~\ref{tab:mac-example} cho một chuỗi toán hạng với hai cặp có tín hiệu xóa và một chu kỳ không hợp lệ. Kết quả xuất hiện ở \texttt{mac\_dat\_o} đúng hai chu kỳ sau khi cặp tương ứng được đưa vào; trong chu kỳ không hợp lệ $Y$ giữ nguyên.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{|c|c|c|c|c|p{3.6cm}|c|c|}
+\hline
+\textbf{Chu kỳ} & \texttt{vld} & \texttt{clr} & $A$ & $B$ & \textbf{Phép tính} & $Y$ & \texttt{mac\_vld\_o} \\ \hline
+0 & 1 & 1 & 3  & 4  & $Y\leftarrow 3\cdot4$       & 0  & 0 \\ \hline
+1 & 1 & 0 & 5  & 6  & $Y\leftarrow Y+5\cdot6$     & 0  & 0 \\ \hline
+2 & 0 & 0 & 9  & 9  & bỏ qua (không hợp lệ)       & 12   & 1 \\ \hline
+3 & 1 & 0 & $-7$ & 2 & $Y\leftarrow Y+(-7)\cdot2$ & 42   & 1 \\ \hline
+4 & 1 & 1 & 2  & $-3$ & $Y\leftarrow 2\cdot(-3)$  & 42   & 0 \\ \hline
+5 & 0 & 0 & 0  & 0  & ---                          & 28   & 1 \\ \hline
+6 & 0 & 0 & 0  & 0  & ---                          & $-6$ & 1 \\ \hline
+\end{tabular}
+\caption{Ví dụ chuỗi toán hạng và đáp ứng của MAC. Cột $Y$ là giá trị \texttt{mac\_dat\_o} quan sát được ở chu kỳ đó (độ trễ 2 chu kỳ).}
+\label{tab:mac-example}
+\end{table}
+
+\paragraph{Ví dụ tràn.} Giả sử hai cặp liên tiếp đều là $A=B=-2^{15}$, cặp đầu có tín hiệu xóa. Cặp đầu cho $Y=2^{30}$, không tràn. Cặp thứ hai cộng thêm $2^{30}$ cho $2^{31}$, vượt miền số có dấu 32 bit nên cờ tràn lên 1 và $Y$ quấn vòng thành $-2^{31}$. Các cặp sau vẫn giữ cờ ở mức 1 cho đến khi gặp cặp có tín hiệu xóa.
+
+\subsection{Đường tổ hợp dài nhất và tần số}
+
+Đường tổ hợp dài nhất nằm ở tầng 2: từ thanh ghi toán hạng, qua bộ nhân (Booth, tạo tích riêng phần, 4 tầng Dadda, 8 tầng prefix Brent--Kung), qua bộ cộng Brent--Kung 32 bit (9 tầng ô tiền tố và một cổng XOR), rồi tới thanh ghi tích lũy. Việc dùng bộ cộng tiền tố thay vì bộ cộng nối tiếp carry (độ sâu khoảng 32 tầng bộ cộng đầy đủ) giúp đường tổ hợp của tầng 2 cân bằng hơn, vì bộ nhân và bộ cộng cuối cùng cùng có độ sâu logarit. Nếu cần tăng tần số hơn nữa, có thể thêm một tầng thanh ghi giữa bộ nhân và bộ cộng (khi đó $L$ tăng lên 3).
+
+\subsection{Reset}
+
+Tín hiệu \texttt{rst\_ni} là reset bất đồng bộ, tích cực mức thấp, nối trực tiếp vào mọi thanh ghi của MAC. Khi reset hoạt động, các thanh ghi bị xóa về 0 ngay lập tức, không chờ cạnh xung nhịp, nên \texttt{mac\_dat\_o}, \texttt{mac\_ovf\_o} và \texttt{mac\_vld\_o} đều bằng 0. Việc nhả reset (chuyển \texttt{rst\_ni} từ 0 lên 1) được thực hiện đồng bộ với \texttt{clk\_i} ở phía ngoài MAC. Do đó MAC không cần tự đồng bộ lại và có thể nhận cặp toán hạng hợp lệ ngay ở chu kỳ đầu tiên sau khi reset được nhả mà không làm mất dữ liệu. Nếu đặt thêm bộ đồng bộ reset bên trong MAC, các thanh ghi sẽ nhả chậm hơn bên gửi vài chu kỳ và cặp đầu tiên có thể bị mất.
+
+\subsection{Tổng hợp tài nguyên thanh ghi}
+
+Toàn bộ MAC có 68 flip-flop: 16 (toán hạng $A$) + 16 ($B$) + 1 ($clr\_q$) + 1 ($vld\_q1$) + 1 (\texttt{mac\_vld\_o}) + 32 (tích lũy $Y$) + 1 (cờ tràn). Phần tổ hợp gồm bộ nhân 16 bit (mục~\ref{sec:multiplier}), một bộ cộng Brent--Kung 32 bit (26 ô đen, 31 ô xám), một mux 2 vào rộng 32 bit, một mux 1 bit, một cổng OR và một cổng XOR. Thông lượng đạt một cặp toán hạng mỗi chu kỳ.
