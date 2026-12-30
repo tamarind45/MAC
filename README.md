@@ -14,9 +14,10 @@ All registers use `d_ffnbits`, reset directly by `rst_ni` (async, active low; it
 
 Everything the MAC needs is in this repo: `00_src/mul` (multiplier, Brent-Kung adders, cells) and `00_src/mac`.
 
-- Operands and `op_clr_i` are captured by flops enabled by `op_vld_i`.
-- `acc_in = clr ? 0 : Y`, `Y <= mul + acc_in` when the pair is valid (`vld_q1`).
-- `mac_vld_o` = `op_vld_i` delayed by L = 2 cycles.
+- Stage 1: operands and `op_clr_i` are captured by flops enabled by `op_vld_i`.
+- Stage 2: the multiplier output `prod_q` (and `clr_q2`) is captured when the pair is valid (`vld_q1`), which cuts the multiplier-to-adder path.
+- Stage 3: `acc_in = clr_q2 ? 0 : Y`, `Y <= prod_q + acc_in` when the pair is valid (`vld_q2`).
+- `mac_vld_o` = `op_vld_i` delayed by L = 3 cycles.
 - `mac_ovf_o` is sticky: set on the first overflowing addition, reloaded on a clr pair.
 - On overflow `Y` wraps modulo 2^32 (spec does not say otherwise).
 

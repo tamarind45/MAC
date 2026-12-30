@@ -20,10 +20,10 @@ module tb_mac;
   logic [31:0]   held_dat;
   logic          held_ovf;
 
-  // Pipeline kỳ vọng (L = 2)
-  logic        ev1, ev2;
-  logic [31:0] ed1, ed2;
-  logic        eo1, eo2;
+  // Pipeline kỳ vọng (L = 3)
+  logic        ev1, ev2, ev3;
+  logic [31:0] ed1, ed2, ed3;
+  logic        eo1, eo2, eo3;
 
   longint signed sum_m;
   logic          ovf_now_m;
@@ -71,17 +71,17 @@ module tb_mac;
           $display("[FAIL] cycle %0d: output khác 0 khi reset", cycle);
         end
       end else begin
-        if (mac_vld_o !== ev2) begin
+        if (mac_vld_o !== ev3) begin
           errors = errors + 1;
-          if (errors <= 20) $display("[FAIL] cycle %0d: mac_vld_o=%b expected=%b", cycle, mac_vld_o, ev2);
+          if (errors <= 20) $display("[FAIL] cycle %0d: mac_vld_o=%b expected=%b", cycle, mac_vld_o, ev3);
         end
-        if (ev2) begin
-          held_dat = ed2;
-          held_ovf = eo2;
+        if (ev3) begin
+          held_dat = ed3;
+          held_ovf = eo3;
         end
         if (mac_dat_o !== held_dat || mac_ovf_o !== held_ovf) begin
           errors = errors + 1;
-          if (errors <= 20) $display("[FAIL] cycle %0d: dat=%h ovf=%b expected dat=%h ovf=%b (vld=%b)", cycle, mac_dat_o, mac_ovf_o, held_dat, held_ovf, ev2);
+          if (errors <= 20) $display("[FAIL] cycle %0d: dat=%h ovf=%b expected dat=%h ovf=%b (vld=%b)", cycle, mac_dat_o, mac_ovf_o, held_dat, held_ovf, ev3);
         end
       end
     end
@@ -105,6 +105,7 @@ module tb_mac;
       @(negedge clk_i);
       check();
       cycle = cycle + 1;
+      ev3 = ev2; ed3 = ed2; eo3 = eo2;
       ev2 = ev1; ed2 = ed1; eo2 = eo1;
       op_vld_i  = vld;
       op_clr_i  = clr;
@@ -139,7 +140,7 @@ module tb_mac;
     i = $urandom(seed);
 
     acc_m = 0; ovf_m = 0; held_dat = 0; held_ovf = 0;
-    ev1 = 0; ev2 = 0; ed1 = 0; ed2 = 0; eo1 = 0; eo2 = 0;
+    ev1 = 0; ev2 = 0; ev3 = 0; ed1 = 0; ed2 = 0; ed3 = 0; eo1 = 0; eo2 = 0; eo3 = 0;
     op_vld_i = 0; op_clr_i = 0; op_adat_i = 0; op_bdat_i = 0;
     rst_ni = 0; in_rst = 1; rel_next = 0;
 
@@ -176,7 +177,7 @@ module tb_mac;
         #2 rst_ni = 0; in_rst = 1;
         #1 check();
         acc_m = 0; ovf_m = 0; held_dat = 0; held_ovf = 0;
-        ev1 = 0; ev2 = 0; eo1 = 0; eo2 = 0; ed1 = 0; ed2 = 0;
+        ev1 = 0; ev2 = 0; ev3 = 0; eo1 = 0; eo2 = 0; eo3 = 0; ed1 = 0; ed2 = 0; ed3 = 0;
         repeat (2) step(0, 0, 0, 0);
         rel_next = 1;
         step(1, 1, rnd16(0), rnd16(0));   // gửi ngay khi nhả reset

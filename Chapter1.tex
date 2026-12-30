@@ -478,11 +478,13 @@ hoặc $Y\leftarrow A\times B$ nếu cặp toán hạng bắt đầu một tổn
 
 \subsection{Sơ đồ datapath và phân tầng pipeline}
 
-Datapath của MAC (Hình~\ref{fig:topmodule}) gồm hai tầng pipeline ngăn cách bằng thanh ghi:
+Datapath của MAC (Hình~\ref{fig:topmodule}) gồm ba tầng pipeline ngăn cách bằng thanh ghi:
 \begin{itemize}
   \item \textbf{Tầng 1}: các thanh ghi toán hạng chốt $A$, $B$ và $\text{clr}$.
-  \item \textbf{Tầng 2}: bộ nhân, bộ cộng 32 bit, thanh ghi tích lũy $Y$ và thanh ghi cờ tràn.
+  \item \textbf{Tầng 2}: bộ nhân 16 bit, đầu ra là thanh ghi tích $prod\_q$ (32 bit) và thanh ghi $clr\_q2$ đi kèm.
+  \item \textbf{Tầng 3}: bộ cộng 32 bit, thanh ghi tích lũy $Y$ và thanh ghi cờ tràn.
 \end{itemize}
+Thanh ghi $prod\_q$ cắt đường tổ hợp dài giữa bộ nhân và bộ cộng, nên mỗi tầng chỉ chứa một trong hai khối đó.
 
 \begin{figure}[htbp]
 \centering
@@ -501,11 +503,14 @@ Bảng~\ref{tab:mac-signals} liệt kê các tín hiệu nội bộ chính trong
 $a\_q$, $b\_q$ & 16 & toán hạng đã chốt ở tầng 1 \\ \hline
 $clr\_q$ & 1 & tín hiệu xóa đã chốt cùng cặp toán hạng \\ \hline
 $mul\_result$ & 32 & tích $a\_q\times b\_q$ từ bộ nhân \\ \hline
-$acc\_in$ & 32 & toán hạng thứ hai của bộ cộng: 0 nếu $clr\_q=1$, ngược lại bằng $Y$ \\ \hline
-$acc\_result$ & 32 & tổng $mul\_result+acc\_in$ \\ \hline
+$prod\_q$ & 32 & tích đã chốt ở tầng 2 (cho phép bởi $vld\_q1$) \\ \hline
+$clr\_q2$ & 1 & tín hiệu xóa đã chốt cùng tích \\ \hline
+$acc\_in$ & 32 & toán hạng thứ hai của bộ cộng: 0 nếu $clr\_q2=1$, ngược lại bằng $Y$ \\ \hline
+$acc\_result$ & 32 & tổng $prod\_q+acc\_in$ \\ \hline
 $ovf\_now$ & 1 & bộ cộng báo tràn ở phép cộng hiện tại \\ \hline
 $ovf\_next$ & 1 & giá trị mới của cờ tràn dính \\ \hline
 $vld\_q1$ & 1 & \texttt{op\_vld\_i} sau một chu kỳ; điều khiển cập nhật tầng 2 \\ \hline
+$vld\_q2$ & 1 & \texttt{op\_vld\_i} sau hai chu kỳ; điều khiển cập nhật tầng 3 \\ \hline
 \end{tabular}
 \caption{Các tín hiệu nội bộ của MAC.}
 \label{tab:mac-signals}
@@ -521,19 +526,19 @@ Hai toán hạng và tín hiệu xóa được lưu vào các thanh ghi (flip-fl
 \end{itemize}
 \texttt{op\_clr\_i} được lưu cùng cặp toán hạng vì nó thuộc về cặp đó và chỉ tác động lên cặp đó; nếu không được lưu, nó có thể bị áp lên một cặp khác khi cặp đi qua pipeline.
 
-\subsection{Tầng 2: nhân, cộng và tích lũy}
+\subsection{Tầng 2 và tầng 3: nhân, cộng và tích lũy}
 
-Đầu ra các thanh ghi tầng 1 đi vào bộ nhân 16 bit (mục~\ref{sec:multiplier}) cho tích $mul\_result$ 32 bit. Tích này được cộng với giá trị
+Đầu ra các thanh ghi tầng 1 đi vào bộ nhân 16 bit (mục~\ref{sec:multiplier}) cho tích $mul\_result$ 32 bit. Tích này được chốt vào thanh ghi $prod\_q$ (cùng với $clr\_q2$) khi $vld\_q1=1$. Ở tầng 3, $prod\_q$ được cộng với giá trị
 \begin{equation}
 acc\_in =
 \begin{cases}
-0, & clr\_q = 1 \ \text{(cặp bắt đầu tổng mới)},\\
-Y, & clr\_q = 0 .
+0, & clr\_q2 = 1 \ \text{(cặp bắt đầu tổng mới)},\\
+Y, & clr\_q2 = 0 .
 \end{cases}
 \end{equation}
 Một bộ chọn (mux 2 vào) chọn giữa hằng 0 và $Y$ hồi tiếp. Khi có tín hiệu xóa, $acc\_in=0$ nên $Y\leftarrow A\times B$, đúng yêu cầu bắt đầu tổng mới; trường hợp ngược lại $Y\leftarrow Y+A\times B$.
 
-Bộ cộng 32 bit là bộ cộng tiền tố Brent--Kung (cùng kiến trúc với bộ cộng cuối của bộ nhân, mục~\ref{subsec:bk}) gồm 26 ô đen và 31 ô xám, với 9 tầng ô (5 tầng lên và 4 tầng xuống). Bộ cộng có hai đầu ra phụ: carry ra khỏi bit 31 (không dùng đến) và cờ tràn có dấu (mục~\ref{subsec:ovf}). Kết quả $acc\_result$ được ghi vào thanh ghi tích lũy 32 bit chỉ khi $vld\_q1=1$, nên $Y$ giữ nguyên giá trị trong những chu kỳ không có cặp hợp lệ ở tầng 2. Giá trị $Y$ vừa là ngõ ra \texttt{mac\_dat\_o}, vừa được hồi tiếp về bộ chọn $acc\_in$.
+Bộ cộng 32 bit là bộ cộng tiền tố Brent--Kung (cùng kiến trúc với bộ cộng cuối của bộ nhân, mục~\ref{subsec:bk}) gồm 26 ô đen và 31 ô xám, với 9 tầng ô (5 tầng lên và 4 tầng xuống). Bộ cộng có hai đầu ra phụ: carry ra khỏi bit 31 (không dùng đến) và cờ tràn có dấu (mục~\ref{subsec:ovf}). Kết quả $acc\_result$ được ghi vào thanh ghi tích lũy 32 bit chỉ khi $vld\_q2=1$, nên $Y$ giữ nguyên giá trị trong những chu kỳ không có cặp hợp lệ ở tầng 3. Giá trị $Y$ vừa là ngõ ra \texttt{mac\_dat\_o}, vừa được hồi tiếp về bộ chọn $acc\_in$.
 
 \subsection{Phát hiện tràn và cờ tràn}
 \label{subsec:ovf}
@@ -554,11 +559,11 @@ Cờ \texttt{mac\_ovf\_o} là cờ dính (sticky) và được cập nhật cùn
 \begin{equation}
 \text{ovf}_{next} =
 \begin{cases}
-\text{ovf\_now}, & clr\_q = 1,\\
-\text{ovf} \lor \text{ovf\_now}, & clr\_q = 0.
+\text{ovf\_now}, & clr\_q2 = 1,\\
+\text{ovf} \lor \text{ovf\_now}, & clr\_q2 = 0.
 \end{cases}
 \end{equation}
-Mạch gồm một cổng OR (giữa cờ hiện tại và $\text{ovf\_now}$) và một bộ chọn theo $clr\_q$ trước thanh ghi cờ, thanh ghi này cũng có chân cho phép là $vld\_q1$. Hành vi:
+Mạch gồm một cổng OR (giữa cờ hiện tại và $\text{ovf\_now}$) và một bộ chọn theo $clr\_q2$ trước thanh ghi cờ, thanh ghi này cũng có chân cho phép là $vld\_q2$. Hành vi:
 \begin{itemize}
   \item cờ được bật ở phép cộng tràn đầu tiên và giữ nguyên ở các phép cộng sau, kể cả khi các phép cộng đó không tràn;
   \item khi gặp cặp có tín hiệu xóa, cờ được nạp lại bằng $\text{ovf\_now}$ của cặp đó, tức 0, nên cờ về 0 cùng với kết quả của cặp đó.
@@ -567,7 +572,7 @@ Khi tràn xảy ra, $Y$ lấy 32 bit thấp của kết quả (quấn vòng, wra
 
 \subsection{Đường valid và độ trễ}
 
-Tín hiệu \texttt{op\_vld\_i} đi qua hai thanh ghi nối tiếp để tạo \texttt{mac\_vld\_o}. Đầu ra của thanh ghi thứ nhất, $vld\_q1$, cũng điều khiển chân cho phép của thanh ghi tích lũy và thanh ghi cờ tràn. Do đó \texttt{mac\_vld\_o} luôn là \texttt{op\_vld\_i} trễ đúng $L=2$ chu kỳ và chỉ bật đúng chu kỳ $Y$ vừa nhận kết quả mới.
+Tín hiệu \texttt{op\_vld\_i} đi qua ba thanh ghi nối tiếp để tạo \texttt{mac\_vld\_o}. Đầu ra của thanh ghi thứ nhất, $vld\_q1$, điều khiển chân cho phép của $prod\_q$ và $clr\_q2$; đầu ra của thanh ghi thứ hai, $vld\_q2$, điều khiển chân cho phép của thanh ghi tích lũy và thanh ghi cờ tràn. Do đó \texttt{mac\_vld\_o} luôn là \texttt{op\_vld\_i} trễ đúng $L=3$ chu kỳ và chỉ bật đúng chu kỳ $Y$ vừa nhận kết quả mới.
 
 \begin{table}[htbp]
 \centering
@@ -575,14 +580,15 @@ Tín hiệu \texttt{op\_vld\_i} đi qua hai thanh ghi nối tiếp để tạo \
 \hline
 \textbf{Chu kỳ} & \textbf{Sự kiện đối với một cặp toán hạng} \\ \hline
 $t$   & Cặp được đưa vào cổng; \texttt{op\_vld\_i}=1. \\ \hline
-$t+1$ & Sau cạnh lên đầu tiên: cặp nằm trong các thanh ghi tầng 1 ($a\_q$, $b\_q$, $clr\_q$), $vld\_q1=1$; bộ nhân và bộ cộng đang tính. \\ \hline
-$t+2$ & Sau cạnh lên thứ hai: $Y$ và cờ tràn đã cập nhật, \texttt{mac\_vld\_o}=1. \\ \hline
+$t+1$ & Sau cạnh lên đầu tiên: cặp nằm trong các thanh ghi tầng 1 ($a\_q$, $b\_q$, $clr\_q$), $vld\_q1=1$; bộ nhân đang tính. \\ \hline
+$t+2$ & Sau cạnh lên thứ hai: tích nằm trong $prod\_q$ cùng $clr\_q2$, $vld\_q2=1$; bộ cộng đang tính. \\ \hline
+$t+3$ & Sau cạnh lên thứ ba: $Y$ và cờ tràn đã cập nhật, \texttt{mac\_vld\_o}=1. \\ \hline
 \end{tabular}
 \caption{Luồng thời gian của một cặp toán hạng trong MAC.}
 \label{tab:timeline}
 \end{table}
 
-\paragraph{Ví dụ chạy.} Bảng~\ref{tab:mac-example} cho một chuỗi toán hạng với hai cặp có tín hiệu xóa và một chu kỳ không hợp lệ. Kết quả xuất hiện ở \texttt{mac\_dat\_o} đúng hai chu kỳ sau khi cặp tương ứng được đưa vào; trong chu kỳ không hợp lệ $Y$ giữ nguyên.
+\paragraph{Ví dụ chạy.} Bảng~\ref{tab:mac-example} cho một chuỗi toán hạng với hai cặp có tín hiệu xóa và một chu kỳ không hợp lệ. Kết quả xuất hiện ở \texttt{mac\_dat\_o} đúng ba chu kỳ sau khi cặp tương ứng được đưa vào; trong chu kỳ không hợp lệ $Y$ giữ nguyên.
 
 \begin{table}[htbp]
 \centering
@@ -592,13 +598,14 @@ $t+2$ & Sau cạnh lên thứ hai: $Y$ và cờ tràn đã cập nhật, \texttt
 \textbf{Chu kỳ} & \texttt{vld} & \texttt{clr} & $A$ & $B$ & \textbf{Phép tính} & $Y$ & \texttt{mac\_vld\_o} \\ \hline
 0 & 1 & 1 & 3  & 4  & $Y\leftarrow 3\cdot4$       & 0  & 0 \\ \hline
 1 & 1 & 0 & 5  & 6  & $Y\leftarrow Y+5\cdot6$     & 0  & 0 \\ \hline
-2 & 0 & 0 & 9  & 9  & bỏ qua (không hợp lệ)       & 12   & 1 \\ \hline
-3 & 1 & 0 & $-7$ & 2 & $Y\leftarrow Y+(-7)\cdot2$ & 42   & 1 \\ \hline
-4 & 1 & 1 & 2  & $-3$ & $Y\leftarrow 2\cdot(-3)$  & 42   & 0 \\ \hline
-5 & 0 & 0 & 0  & 0  & ---                          & 28   & 1 \\ \hline
-6 & 0 & 0 & 0  & 0  & ---                          & $-6$ & 1 \\ \hline
+2 & 0 & 0 & 9  & 9  & bỏ qua (không hợp lệ)       & 0   & 0 \\ \hline
+3 & 1 & 0 & $-7$ & 2 & $Y\leftarrow Y+(-7)\cdot2$ & 12   & 1 \\ \hline
+4 & 1 & 1 & 2  & $-3$ & $Y\leftarrow 2\cdot(-3)$  & 42   & 1 \\ \hline
+5 & 0 & 0 & 0  & 0  & ---                          & 42   & 0 \\ \hline
+6 & 0 & 0 & 0  & 0  & ---                          & 28 & 1 \\ \hline
+7 & 0 & 0 & 0  & 0  & ---                          & $-6$ & 1 \\ \hline
 \end{tabular}
-\caption{Ví dụ chuỗi toán hạng và đáp ứng của MAC. Cột $Y$ là giá trị \texttt{mac\_dat\_o} quan sát được ở chu kỳ đó (độ trễ 2 chu kỳ).}
+\caption{Ví dụ chuỗi toán hạng và đáp ứng của MAC. Cột $Y$ là giá trị \texttt{mac\_dat\_o} quan sát được ở chu kỳ đó (độ trễ 3 chu kỳ).}
 \label{tab:mac-example}
 \end{table}
 
@@ -606,7 +613,7 @@ $t+2$ & Sau cạnh lên thứ hai: $Y$ và cờ tràn đã cập nhật, \texttt
 
 \subsection{Đường tổ hợp dài nhất và tần số}
 
-Đường tổ hợp dài nhất nằm ở tầng 2: từ thanh ghi toán hạng, qua bộ nhân (Booth, tạo tích riêng phần, 4 tầng Dadda, 8 tầng prefix Brent--Kung), qua bộ cộng Brent--Kung 32 bit (9 tầng ô tiền tố và một cổng XOR), rồi tới thanh ghi tích lũy. Việc dùng bộ cộng tiền tố thay vì bộ cộng nối tiếp carry (độ sâu khoảng 32 tầng bộ cộng đầy đủ) giúp đường tổ hợp của tầng 2 cân bằng hơn, vì bộ nhân và bộ cộng cuối cùng cùng có độ sâu logarit. Nếu cần tăng tần số hơn nữa, có thể thêm một tầng thanh ghi giữa bộ nhân và bộ cộng (khi đó $L$ tăng lên 3).
+Nhờ thanh ghi $prod\_q$, đường tổ hợp được chia làm hai đoạn. Đoạn thứ nhất nằm ở tầng 2: từ thanh ghi toán hạng, qua bộ nhân (Booth, tạo tích riêng phần, 4 tầng Dadda, 8 tầng prefix Brent--Kung) tới $prod\_q$. Đoạn thứ hai nằm ở tầng 3: từ $prod\_q$ hoặc $Y$, qua bộ chọn $acc\_in$ và bộ cộng Brent--Kung 32 bit (9 tầng ô tiền tố và một cổng XOR), rồi tới thanh ghi tích lũy và thanh ghi cờ tràn. Khi tổng hợp với chu kỳ 5,0 ns, nếu bộ nhân và bộ cộng nằm chung một chu kỳ thì tổng độ trễ khoảng 5,5 ns, vượt ngưỡng; việc chèn $prod\_q$ đưa mỗi đoạn xuống dưới ngưỡng, đổi lại $L$ tăng từ 2 lên 3. Vòng hồi tiếp của bộ tích lũy ($Y\rightarrow acc\_in\rightarrow$ bộ cộng $\rightarrow Y$) vẫn một chu kỳ và chỉ chứa bộ cộng, nên không bị chậm đi.
 
 \subsection{Reset}
 
@@ -614,4 +621,4 @@ Tín hiệu \texttt{rst\_ni} là reset bất đồng bộ, tích cực mức th�
 
 \subsection{Tổng hợp tài nguyên thanh ghi}
 
-Toàn bộ MAC có 68 flip-flop: 16 (toán hạng $A$) + 16 ($B$) + 1 ($clr\_q$) + 1 ($vld\_q1$) + 1 (\texttt{mac\_vld\_o}) + 32 (tích lũy $Y$) + 1 (cờ tràn). Phần tổ hợp gồm bộ nhân 16 bit (mục~\ref{sec:multiplier}), một bộ cộng Brent--Kung 32 bit (26 ô đen, 31 ô xám), một mux 2 vào rộng 32 bit, một mux 1 bit, một cổng OR và một cổng XOR. Thông lượng đạt một cặp toán hạng mỗi chu kỳ.
+Toàn bộ MAC có 102 flip-flop: 16 (toán hạng $A$) + 16 ($B$) + 1 ($clr\_q$) + 32 ($prod\_q$) + 1 ($clr\_q2$) + 3 (chuỗi valid, gồm \texttt{mac\_vld\_o}) + 32 (tích lũy $Y$) + 1 (cờ tràn). Phần tổ hợp gồm bộ nhân 16 bit (mục~\ref{sec:multiplier}), một bộ cộng Brent--Kung 32 bit (26 ô đen, 31 ô xám), một mux 2 vào rộng 32 bit, một mux 1 bit, một cổng OR và một cổng XOR. Thông lượng đạt một cặp toán hạng mỗi chu kỳ.
